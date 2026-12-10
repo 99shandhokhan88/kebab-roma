@@ -1,0 +1,146 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Solo tema scuro (SPEC §11): nessuna variante light, `dark:` è sempre attivo. */
+@custom-variant dark (&:where(*));
+
+/* ------------------------------------------------------------------
+ * Design tokens — SPEC §11
+ * I nomi della SPEC sono esposti come utility Tailwind (bg-surface, text-gold…).
+ * Le variabili shadcn sono mappate sugli stessi colori, così i componenti ui/
+ * usano la palette del progetto. Il colore "muted" della SPEC (metadati) è
+ * `text-muted-foreground`: in shadcn `muted` è uno sfondo (= surface-2).
+ * ------------------------------------------------------------------ */
+:root {
+  color-scheme: dark;
+
+  /* palette SPEC */
+  --sr-bg: #0f0e0d;
+  --sr-surface: #1a1816;
+  --sr-surface-2: #24211e;
+  --sr-border: #2e2a26;
+  --sr-primary: #ff5a1f;
+  --sr-gold: #f5b700;
+  --sr-mint: #2ec4b6;
+  --sr-danger: #e5484d;
+  --sr-text: #f5f2eb;
+  --sr-muted: #a39e93;
+  /* fascia di punteggio < 5.5 (SPEC §5) */
+  --sr-score-low: #6b665e;
+
+  /* mappatura shadcn */
+  --background: var(--sr-bg);
+  --foreground: var(--sr-text);
+  --card: var(--sr-surface);
+  --card-foreground: var(--sr-text);
+  --popover: var(--sr-surface);
+  --popover-foreground: var(--sr-text);
+  --primary: var(--sr-primary);
+  --primary-foreground: var(--sr-bg); /* contrasto AA: testo scuro su arancio */
+  --secondary: var(--sr-surface-2);
+  --secondary-foreground: var(--sr-text);
+  --muted: var(--sr-surface-2);
+  --muted-foreground: var(--sr-muted);
+  --accent: var(--sr-surface-2);
+  --accent-foreground: var(--sr-text);
+  --destructive: var(--sr-danger);
+  --border: var(--sr-border);
+  --input: var(--sr-border);
+  --ring: var(--sr-primary);
+  --radius: 12px;
+}
+
+@theme inline {
+  /* token della SPEC */
+  --color-bg: var(--sr-bg);
+  --color-surface: var(--sr-surface);
+  --color-surface-2: var(--sr-surface-2);
+  --color-gold: var(--sr-gold);
+  --color-mint: var(--sr-mint);
+  --color-danger: var(--sr-danger);
+  --color-fg: var(--sr-text);
+  --color-score-low: var(--sr-score-low);
+
+  /* token shadcn */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* font (next/font in layout.tsx) */
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-space-grotesk);
+  --font-heading: var(--font-space-grotesk);
+
+  /* scala tipografica SPEC: 12 / 14 / 16 / 20 / 28 / 40 / 64 */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.125rem;
+  --text-4xl: 2.5rem;
+  --text-4xl--line-height: 2.75rem;
+  /* solo per il punteggio grande nella scheda */
+  --text-score: 4rem;
+  --text-score--line-height: 1;
+
+  /* raggi: 12px card, 999px chip (rounded-full) */
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) * 1.5);
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-semibold tracking-tight;
+  }
+}
+
+/* prefers-reduced-motion: niente spostamenti, solo dissolvenze brevissime */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
