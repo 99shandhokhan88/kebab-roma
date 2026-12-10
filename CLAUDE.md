@@ -23,12 +23,16 @@ Se una richiesta contraddice la SPEC, fermati e chiedi.
 - Le scritture passano da Server Actions con validazione Zod e controllo dell'utente lato server.
 - Mai fidarsi del client per ruoli, punteggi o pesi: li calcola il database (trigger/funzioni) o il server.
 - Ogni tabella ha RLS attiva. Nessuna tabella senza policy.
-- La chiave `service_role` si usa solo in script server-side (`scripts/`), mai in codice che arriva al browser.
+- La chiave `service_role` si usa solo negli script in `scripts/` e nelle Supabase Edge Functions (`supabase/functions/`),
+  **mai** nel codice Next.js (`src/`). Le azioni admin passano da funzioni SQL `security definer` chiamate con la sessione dell'utente.
 - La mappa si importa con `dynamic(..., { ssr: false })`.
 - Formula del ranking e calcolo del trust stanno in `src/lib/scoring.ts` come funzioni pure, con test Vitest,
   e la stessa logica è replicata nella funzione SQL (vedi SPEC §5). Se cambi una, cambia l'altra.
 - Migrazioni in `supabase/migrations/`, una per modifica, mai modificare una migrazione già applicata.
 - Rispetta `prefers-reduced-motion`: animazioni disattivate o ridotte.
+- Next.js 16: la sessione si aggiorna in `src/proxy.ts` (non `middleware.ts`); `cacheComponents` è attivo. In caso di dubbio
+  leggi la documentazione in `node_modules/next/dist/docs/` (vedi `AGENTS.md`).
+- Colore metadati = `text-muted-foreground` (in shadcn `muted` è uno sfondo); token SPEC in `src/app/globals.css`.
 
 ## Flusso di lavoro
 - Lavora per fasi (SPEC §10). Una fase alla volta, poi fermati e riassumi cosa hai fatto e cosa testare.

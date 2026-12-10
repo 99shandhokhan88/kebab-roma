@@ -1,4 +1,6 @@
-# Spiedo Romano — Specifica di prodotto e tecnica (v1)
+# Spiedo Romano — Specifica di prodotto e tecnica (v1.1)
+
+> v1.1 (2026-12-10): decisioni di allineamento approvate prima della fase 1 — vedi §13.
 
 Nome provvisorio. Obiettivo: la classifica più affidabile dei kebabbari di Roma.
 Il valore rispetto a Google Maps è uno solo: **le recensioni pesano in base a quanto ci si può fidare di chi le scrive
@@ -67,11 +69,17 @@ create table profiles (
   avatar_url text,
   role user_role not null default 'user',
   is_inspector boolean not null default false,      -- "Ispettore Supremo", solo admin
-  trust_points integer not null default 0,           -- calcolato dal DB, vedi §5
-  review_count integer not null default 0,
+  trust_points integer not null default 0,           -- calcolato dal DB, vedi §4
+  review_count integer not null default 0,           -- recensioni visibili
   verified_review_count integer not null default 0,
+  upvotes_received integer not null default 0,       -- su recensioni visibili
+  downvotes_received integer not null default 0,
+  rejected_verifications integer not null default 0, -- penalità permanenti: solo funzioni admin,
+  hidden_reviews integer not null default 0,         -- non scendono se l'utente cancella/modifica
   created_at timestamptz not null default now()
 );
+-- username di default casuale (es. "spiedo_4821"), mai derivato dall'email.
+-- Colonne scrivibili dall'utente: solo username, avatar_url (GRANT UPDATE per colonna).
 
 -- LOCALI
 create table places (
@@ -79,7 +87,7 @@ create table places (
   slug text unique not null,
   name text not null,
   address text not null,
-  neighborhood text not null,                         -- da lista fissa, vedi §8
+  neighborhood text not null,                         -- da lista fissa, vedi §8 (check in DB = neighborhoods.ts)
   lat double precision not null,
   lng double precision not null,
   opening_hours text,                                 -- formato OSM, es. "Mo-Su 11:00-03:00"
@@ -88,12 +96,13 @@ create table places (
   osm_id bigint unique,
   created_by uuid references profiles on delete set null,
   -- cache aggiornata da trigger
-  score numeric(4,2),                                 -- 0–10, null se < 3 recensioni
+  score numeric(4,2),                                 -- 0–10, calcolato sempre (null solo con 0 recensioni)
   score_meat numeric(4,2),
   score_bread numeric(4,2),
   score_sauce numeric(4,2),
   score_value numeric(4,2),
   review_count integer not null default 0,
+  is_ranked boolean generated always as (review_count >= 3) stored,  -- false = "In prova"
   verified_count integer not null default 0,
   avg_price numeric(5,2),
   created_at timestamptz not null default now(),
@@ -121,10 +130,15 @@ create table reviews (
   is_hidden boolean not null default false,            -- nascosta da admin
   upvotes integer not null default 0,
   downvotes integer not null default 0,
+  -- ordinamenti (§7), generati: mai calcolati dal client
+  wilson_score double precision generated always as (...) stored,   -- limite inferiore di Wilson 95% di up/(up+down)
+  controversy double precision generated always as (...) stored,    -- (up+down) ^ (min(up,down)/max(up,down)), 0 se uno dei due è 0
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (place_id, user_id)
 );
+-- Si recensiscono solo locali 'published'. Le recensioni dei locali 'closed' restano visibili.
+-- Colonne scrivibili dall'autore: voti, body, format, price_paid, portion, meat_cut_fresh, visited_on.
 
 -- VOTI SULLE RECENSIONI
 create table review_votes (
@@ -134,12 +148,12 @@ create table review_votes (
   created_at timestamptz not null default now(),
   primary key (review_id, user_id)
 );
--- vietato votare la propria recensione: controllo in policy RLS o trigger
+-- vietato votare la propria recensione e le recensioni nascoste: policy RLS
 
--- RICHIESTE DI VERIFICA
+-- RICHIESTE DI VERIFICA (storico: una recensione può averne più d'una nel tempo)
 create table verifications (
   id uuid primary key default gen_random_uuid(),
-  review_id uuid unique not null references reviews on delete cascade,
+  review_id uuid not null references reviews on delete cascade,
   photo_path text,                                     -- bucket privato "verifications"; null dopo la pulizia
   submitted_at timestamptz not null default now(),
   decided_by uuid references profiles,
@@ -147,6 +161,7 @@ create table verifications (
   decision verification_status not null default 'pending',
   reject_reason text
 );
+create unique index on verifications (review_id) where decision = 'pending';  -- una sola richiesta aperta
 
 -- INGREDIENTI
 create table ingredients (
@@ -181,7 +196,9 @@ create table reports (
   reason text not null check (char_length(reason) between 5 and 500),
   status report_status not null default 'open',
   created_at timestamptz not null default now(),
-  check ((review_id is null) <> (place_id is null))
+  check ((review_id is null) <> (place_id is null)),
+  unique (reporter_id, review_id),
+  unique (reporter_id, place_id)
 );
 
 -- STORICO AZIONI ADMIN (chi ha fatto cosa)
@@ -197,15 +214,27 @@ create table admin_log (
 ```
 
 ### Trigger e funzioni DB necessari
-- `handle_new_user()` — crea `profiles` alla registrazione (username generato, modificabile dopo).
+- `handle_new_user()` — crea `profiles` alla registrazione (username casuale, modificabile dopo).
 - `is_admin()` — `security definer`, usata nelle policy.
 - `on review_votes insert/update/delete` → aggiorna `reviews.upvotes/downvotes` e poi il trust dell'autore.
 - `on reviews insert/update/delete` e `on verifications update` → `recompute_place_score(place_id)` e `recompute_trust(user_id)`.
-- `recompute_place_score(uuid)` e `recompute_trust(uuid)` — vedi §5.
-- Job notturno (pg_cron o Vercel Cron) che: ricalcola tutti i punteggi (per il decadimento nel tempo),
-  cancella le foto di verifica decise da più di 30 giorni e mette `photo_path = null`.
-- Vista `ingredient_ranking` (ultimi 90 giorni): ingrediente, categoria, numero di recensioni che lo includono,
-  percentuale, voto medio delle recensioni che lo includono.
+- `recompute_place_score(p_place uuid, p_now timestamptz default now())` — vedi §5. `p_now` rende il calcolo
+  deterministico per il test di parità con `src/lib/scoring.ts`.
+- `recompute_trust(p_user uuid)` — ricalcola i punti **da zero** (idempotente, vedi §4). Se il **livello** dell'autore
+  cambia, ricalcola anche i locali che ha recensito (cambia il peso delle sue recensioni).
+- `trust_level(profile, p_now)` — livello e moltiplicatore calcolati al momento (dipendono dall'età dell'account).
+- Vista `place_scoring_inputs` — per ogni recensione visibile: voti, peso e sue componenti. Usata dalla funzione SQL e dal test.
+- Limiti giornalieri (§6): trigger `BEFORE INSERT` che contano le righe del giorno (Europe/Rome) e sollevano errore.
+- Azioni admin = funzioni `security definer` (`admin_decide_verification`, `admin_hide_review`, `admin_set_role`,
+  `admin_set_inspector`, `admin_set_place_status`, `admin_resolve_report`…): controllano `is_admin()` e scrivono
+  `admin_log` **nella stessa transazione**. Le Server Actions le chiamano con la sessione dell'utente (niente `service_role`).
+- `delete_my_account()` — `security definer`, cancella l'utente corrente da `auth.users` (cascade sui dati).
+- Job notturno (`pg_cron`): ricalcola tutti i punteggi (decadimento nel tempo, variazioni di `m`).
+- Pulizia foto di verifica: **Supabase Edge Function** `cleanup-verifications` invocata da `pg_cron` (via `pg_net`), che
+  cancella i file dallo Storage e mette `photo_path = null`: foto **approvate subito dopo la decisione**, foto
+  **rifiutate dopo 30 giorni** (tempo per un ricorso). La `service_role` resta dentro Supabase, mai in Next.js.
+- Vista `ingredient_ranking` (§9) e funzione `place_top_ingredients(place_id)`.
+- Vista `top_reviewers` (§7): utenti con ≥ 3 recensioni visibili, solo dati pubblici.
 
 ### RLS (riassunto)
 | Tabella | Lettura | Scrittura |
@@ -216,11 +245,18 @@ create table admin_log (
 | review_votes | tutti | utente solo voti propri, mai sulla propria recensione |
 | verifications | autore della recensione e admin | insert autore; update solo admin |
 | reports | admin e chi l'ha creata | insert utenti; update admin |
-| admin_log | admin | solo funzioni server |
+| admin_log | admin | solo funzioni `security definer` |
+| ingredients | tutti | solo admin |
+| review_ingredients, review_photos | come la recensione | autore della recensione |
+
+Le restrizioni per colonna (es. `role`, `trust_points`, `verification`, `is_hidden`, `upvotes`) non si fanno con le RLS,
+che sono per riga: `REVOKE UPDATE` sulla tabella + `GRANT UPDATE (colonne ammesse)` al ruolo `authenticated`.
 
 Storage:
-- `verifications` **privato**: upload solo nella cartella `{user_id}/`, lettura solo admin (URL firmati brevi).
+- `verifications` **privato**: upload solo in `{user_id}/{review_id}/{uuid}.webp`, lettura **solo admin** (neanche
+  l'autore la rilegge) tramite URL firmato di 60 s generato con la sessione dell'admin. Max 5 MB, jpeg/png/webp.
 - `review-photos` pubblico in lettura, upload solo nella propria cartella, max 5 MB, solo jpeg/png/webp.
+- Tutte le foto sono ricodificate nel browser prima dell'upload (canvas → webp, max 1600 px): spariscono EXIF e GPS.
 
 ---
 
@@ -236,14 +272,37 @@ Punti calcolati dal DB, mai dal client:
 | Verifica rifiutata | −10 |
 | Recensione nascosta da admin | −30 |
 
+Formula (ricalcolata da zero a ogni evento, mai incrementale):
+
+```
+trust_points = 5 × recensioni_visibili
+             + 15 × recensioni_verificate_approvate (visibili)
+             + Σ clamp(upvotes − downvotes, 0, 10)   per ogni recensione visibile
+             − 10 × rejected_verifications            (contatore permanente)
+             − 30 × hidden_reviews                    (contatore permanente)
+```
+
+I contatori di penalità li incrementano solo le funzioni admin e non scendono se l'utente cancella o modifica la
+recensione (altrimenti basterebbe cancellarla per togliersi il −30). Scendono solo se l'admin annulla la sua decisione.
+
 | Livello | Condizione | Moltiplicatore nel ranking |
 |---|---|---|
 | Novizio del Cartoccio | < 15 punti oppure account < 7 giorni | 0.7 |
 | Assaggiatore di Quartiere | ≥ 15 punti e almeno 1 recensione verificata | 1.0 |
-| Sommelier dello Spiedo | ≥ 80 punti, ≥ 10 recensioni, ≥ 3 verificate, rapporto upvote ≥ 70% | 1.2 |
+| Sommelier dello Spiedo | ≥ 80 punti, ≥ 10 recensioni, ≥ 3 verificate, ≥ 20 voti ricevuti e rapporto upvote ≥ 70% | 1.2 |
 | Ispettore Supremo | assegnato a mano dall'admin (`is_inspector`) | 1.4 |
 
-Il livello si mostra come badge accanto al nome. Punti negativi → minimo moltiplicatore 0.5.
+Ordine di valutazione (vince la prima che vale):
+1. `is_inspector` → Ispettore Supremo (1.4)
+2. punti < 0 → Novizio con moltiplicatore 0.5
+3. account < 7 giorni oppure punti < 15 → Novizio (0.7)
+4. condizioni Sommelier → 1.2
+5. condizioni Assaggiatore → 1.0
+6. altrimenti (es. ≥ 15 punti ma nessuna verificata) → Novizio (0.7)
+
+Rapporto upvote = `upvotes_received / (upvotes_received + downvotes_received)` sulle recensioni visibili.
+Il livello si calcola al momento (`trust_level()` in SQL, `trustLevel()` in `scoring.ts`), perché la soglia dei 7 giorni
+scade senza eventi. Si mostra come badge accanto al nome.
 
 ---
 
@@ -253,37 +312,54 @@ Per ogni recensione non nascosta:
 
 ```
 peso_i = base_i × trust_i × tempo_i
-  base_i  = 2.5 se verificata, altrimenti 1
-  trust_i = moltiplicatore del livello dell'autore (§4)
-  tempo_i = 0.5 ^ (mesi_dalla_visita / 12)       -- una recensione di un anno fa conta metà
+  base_i  = 2.5 se verification = 'approved', altrimenti 1
+  trust_i = moltiplicatore del livello dell'autore (§4), calcolato a p_now
+  tempo_i = 0.5 ^ (giorni_dalla_visita / 365.25)  -- una recensione di un anno fa conta metà
+            giorni_dalla_visita = (data di p_now a Roma) − visited_on, minimo 0
 ```
 
 Punteggio del locale (media bayesiana, così un locale con una sola recensione da 10 non finisce primo):
 
 ```
-score = (C × m + Σ peso_i × overall_i) / (C + Σ peso_i)
-  m = media globale di overall su tutte le recensioni visibili
-  C = 4
+score_k = (C × m_k + Σ peso_i × voto_k,i) / (C + Σ peso_i)
+  m_k = media globale NON pesata del criterio k su tutte le recensioni visibili
+  C   = 4
 ```
 
-- Stessa formula per ogni sotto-criterio (carne, pane, salse, prezzo/quantità).
-- Un locale entra nella classifica principale solo con **≥ 3 recensioni**; sotto mostra "In prova".
+- Stessa formula per `overall` (→ `score`) e per ogni sotto-criterio, ciascuno con la sua media globale `m_k`.
+- Sotto-voti (etichette UI): **Carne** · **Pane/Piadina** · **Salse** · **Qualità-prezzo e sazietà** (`rating_value`).
+  La `portion` è solo descrittiva (distribuzione nella scheda) e non entra nel punteggio.
+- I voti utile/non utile **non** cambiano direttamente il punteggio del locale: agiscono solo tramite i punti e quindi
+  il livello dell'autore.
+- Recensioni nascoste: escluse da score, `m`, conteggi e punti.
+- `score` è calcolato sempre. Un locale entra nella classifica principale solo con **≥ 3 recensioni** (`is_ranked`);
+  sotto compare nella sezione separata **"In prova"** con il cerchio tratteggiato **senza numero**.
 - In classifica ordinamento per `score`, a parità `verified_count`, poi `review_count`.
-- Le funzioni TS (`src/lib/scoring.ts`) e SQL devono dare lo stesso risultato: scrivi un test che lo verifica
-  sugli stessi dati di esempio.
+- Ricalcolo: il trigger ricalcola subito il locale toccato; `pg_cron` ricalcola tutti i locali ogni notte
+  (decadimento nel tempo e variazioni di `m`).
+- Le funzioni TS (`src/lib/scoring.ts`) e SQL devono dare lo stesso risultato: test sugli stessi dati di esempio con
+  lo stesso `p_now` (tolleranza 0.005 per l'arrotondamento a `numeric(4,2)`).
+
+Esempi (m = 6.8): 1 recensione da 10 di un Novizio, fresca → 7.28; la stessa verificata → 7.77; la stessa di un
+Ispettore verificata → 8.29.
 
 Colori dei pin e dei badge per fascia di `score`:
 ≥ 8.5 oro `#F5B700` · 7–8.49 arancio `#FF5A1F` · 5.5–6.99 panna `#F5F2EB` · < 5.5 grigio `#6B665E` · In prova: contorno tratteggiato.
+(La fascia ≥ 8.5 è l'unico uso dell'oro oltre a quelli elencati in §11.)
 
 ---
 
 ## 6. Anti-abuso
-- Una recensione per utente per locale (modificabile; la modifica aggiorna `updated_at`, la verifica torna `none` se cambiano i voti).
-- Massimo 5 recensioni e 100 voti al giorno per utente (controllo nella Server Action + vincolo DB).
-- Non si vota la propria recensione.
+- Una recensione per utente per locale (modificabile; la modifica aggiorna `updated_at`). Se cambiano i voti la verifica
+  torna `none`: la richiesta aperta viene annullata, la foto cancellata, si perdono i +15 (le penalità restano).
+  L'utente può chiedere di nuovo la verifica.
+- Massimo 5 recensioni, 100 voti e 20 segnalazioni al giorno per utente (giorno di Roma; controllo nella Server Action
+  per un messaggio chiaro + trigger nel DB). Cambiare o togliere un voto esistente non conta.
+- Non si vota la propria recensione né una recensione nascosta. Ripremere lo stesso voto lo toglie.
 - Gli account nuovi (< 7 giorni) pesano poco (livello Novizio).
 - Testo minimo 30 caratteri: niente "buono 10/10".
-- Bottone "Segnala" su ogni recensione e locale.
+- Bottone "Segnala" su ogni recensione e locale; una sola segnalazione per utente per contenuto.
+  Nessun nascondimento automatico (rischio di segnalazioni di massa): la coda admin si ordina per numero di segnalazioni.
 - Verifica: istruzioni chiare all'utente di coprire numeri di carta e dati personali sullo scontrino.
   Data dello scontrino deve essere vicina a `visited_on`; l'admin controlla nome del locale e data.
 
@@ -294,10 +370,10 @@ Colori dei pin e dei badge per fascia di `score`:
 | Percorso | Contenuto |
 |---|---|
 | `/` | Hero breve + Top 10 Roma + filtri rapidi (Notturno, Aperto ora, quartiere) + anteprima mappa + Kebab del giorno |
-| `/classifica` | Classifica completa; tab: Generale / Carne / Pane / Salse / Prezzo; filtri: quartiere, formato, fascia prezzo, aperto ora, notturno (aperto dopo l'1:00); vista lista + mappa affiancate su desktop, a schede su mobile |
+| `/classifica` | Selettore **Kebabbari / Recensori**. Kebabbari: tab Generale / Carne / Pane / Salse / Qualità-prezzo; filtri: quartiere, formato, fascia prezzo (< 6 €, 6–9 €, > 9 € su `avg_price`), aperto ora, notturno; sezione separata "In prova"; vista lista + mappa affiancate su desktop, a schede su mobile. Recensori (Top Recensori, vista `top_reviewers`): utenti con ≥ 3 recensioni visibili ordinati per punti, poi verificate; mostra username, livello, recensioni, verificate, % voti utili |
 | `/mappa` | Mappa a tutto schermo, cluster, filtri, card del locale al tap, pulsante "Portami lì" (link Google Maps / Apple Maps con coordinate) |
-| `/kebabbari/[slug]` | Nome, indirizzo, orari, stato aperto/chiuso, punteggio grande + 4 barre per criterio, prezzo medio, distribuzione porzioni, % "carne tagliata al momento", ingredienti più scelti lì, mini-mappa, recensioni (ordina per: Più utili / Recenti / Solo verificate) |
-| `/kebabbari/[slug]/recensisci` | Form: 4 slider 1–10, formato, prezzo pagato, porzione, carne tagliata al momento sì/no, ingredienti (chip a categorie), data visita, testo, foto opzionali, checkbox "Voglio farla verificare" → upload scontrino |
+| `/kebabbari/[slug]` | Nome, indirizzo, orari, stato aperto/chiuso, punteggio grande + 4 barre per criterio, prezzo medio, distribuzione porzioni, % "carne tagliata al momento", ingredienti più scelti lì, mini-mappa, recensioni (ordina per: Più utili (`wilson_score`) / Controverse (`controversy`) / Recenti / Solo verificate) |
+| `/kebabbari/[slug]/recensisci` | Form: 4 slider 1–10, formato, prezzo pagato, porzione, carne tagliata al momento sì/no, ingredienti (chip a categorie; la categoria "base" non compare, si ricava dal formato), data visita, testo, foto opzionali, checkbox "Voglio farla verificare" → upload scontrino con istruzioni per coprire i dati personali |
 | `/proponi` | Proponi un nuovo locale (nome, indirizzo, punto sulla mappa, quartiere) |
 | `/roulette` | Kebab Roulette + Kebab del giorno + classifica ingredienti |
 | `/utenti/[username]` | Profilo pubblico minimo: livello, numero recensioni, ultime recensioni |
@@ -326,21 +402,35 @@ SEO: metadata e Open Graph per ogni scheda locale (immagine OG generata con punt
   così classifica e mappa si vedono subito.
 
 "Aperto ora" e "Notturno": calcolati con la libreria `opening_hours` (npm) sul campo OSM, fuso orario `Europe/Rome`.
+- **Aperto ora**: calcolato a ogni richiesta (non si salva) sulla lista dei locali in cache.
+- **Notturno**: aperto in un momento qualsiasi tra le **02:00 e le 05:00** di almeno un giorno della settimana.
 Se l'orario manca, il locale non compare in questi filtri e la scheda mostra "Orari non disponibili".
 
 ---
 
 ## 9. Kebab Roulette
 
-- Slot machine con 5 rulli: Base, Carne, Verdure (estrae 2–3), Salsa (estrae 1–2), Extra (0–1).
+- Slot machine con 5 rulli: Base (1), Carne (1), Verdure (estrae 2–3), Salsa (estrae 1–2), Extra (0–1).
 - Bottone "Gira!"; i rulli si fermano uno dopo l'altro (sfasati di 150 ms) con blur in movimento e piccolo rimbalzo finale.
-- Lucchetto su ogni rullo per tenerlo fisso al giro successivo.
+- Lucchetto su ogni rullo: blocca **l'intero rullo** (es. carne = pollo) al giro successivo; girano solo gli altri.
+- Regole di compatibilità: falafel esclude "doppia carne"; base "piatto" esclude "patatine dentro".
 - "Copia ordine": testo pronto da mostrare al bancone, es. *"Piadina, pollo, insalata e cipolla, salsa yogurt e piccante, con patatine dentro"*.
+  Su mobile anche "Condividi" (Web Share API).
+- Logica in `src/lib/roulette.ts`, funzioni pure con test: `romeDateKey(now)`, hash cyrb53 del seed, PRNG mulberry32,
+  `draw(rng, catalog, locks)`, `formatOrder(result)`.
+- Catalogo = ingredienti attivi dal DB **ordinati per slug** (ordine stabile).
 - **Kebab del giorno**: stessa estrazione per tutti, generata da un seed = data di oggi a Roma (`YYYY-MM-DD`)
-  con un generatore pseudo-casuale deterministico. Niente tabella nel DB. Mostra anche "il kebabbaro del giorno":
-  un locale con score ≥ 7, scelto con lo stesso seed.
-- **Classifica ingredienti** dalla vista `ingredient_ranking`: top per categoria, % di recensioni che lo scelgono,
-  e "abbinamento più votato" (ingrediente con voto medio più alto, minimo 10 recensioni).
+  con un generatore pseudo-casuale deterministico. Niente tabella nel DB; la cache lato server usa la data come chiave.
+  Mostra anche "il kebabbaro del giorno": un locale `is_ranked` con score ≥ 7 (ordinati per id), scelto con lo stesso seed.
+  Limite accettato: se cambiano gli ingredienti attivi o i locali idonei durante la giornata, il risultato può cambiare.
+- Coriandoli solo al primo giro del giorno (ricordato in `localStorage`, nessun cookie), fatti con motion/CSS.
+- **Classifica ingredienti** dalla vista `ingredient_ranking` (ultimi 90 giorni, solo recensioni visibili), per ingrediente:
+  `n` recensioni che lo includono, `pct` sul totale delle recensioni del periodo, `avg_overall`, e
+  `lift = avg_overall − media globale` (quanto "rende più buono" il kebab).
+  - **Più scelti**: top per categoria per `pct`.
+  - **Più apprezzati / abbinamento più votato**: top per `lift`, minimo 10 recensioni.
+  - I dati vengono dalle chip strutturate del form (`review_ingredients`), non dall'analisi del testo.
+    La categoria "base" si ricava dal `format` della recensione.
 
 ---
 
@@ -370,7 +460,7 @@ Estetica: street-food notturno, insegne al neon, ma pulito ed editoriale. Solo t
 | `surface-2` | `#24211E` | hover, input |
 | `border` | `#2E2A26` | bordi |
 | `primary` | `#FF5A1F` | CTA, voto utile attivo, elementi "hot" |
-| `gold` | `#F5B700` | **solo** recensioni verificate, #1 in classifica, Ispettore |
+| `gold` | `#F5B700` | **solo** recensioni verificate, #1 in classifica, Ispettore, fascia di punteggio ≥ 8.5 (§5) |
 | `mint` | `#2EC4B6` | aperto ora, conferme, stato positivo |
 | `danger` | `#E5484D` | errori, chiuso, voto non utile attivo |
 | `text` | `#F5F2EB` | testo principale |
@@ -407,7 +497,26 @@ La maggior parte delle visite arriverà da telefono, spesso di notte, per strada
 
 ## 12. Note legali e privacy
 - Footer: "© OpenStreetMap contributors", "© CARTO".
-- Privacy policy (GDPR): dati raccolti, foto di verifica cancellate entro 30 giorni dalla decisione, diritto alla cancellazione.
+- Privacy policy (GDPR): dati raccolti, foto di verifica cancellate subito dopo l'approvazione ed entro 30 giorni
+  dal rifiuto, metadati EXIF/GPS rimossi da tutte le foto, diritto alla cancellazione.
 - Regole della community: niente insulti, niente accuse non verificabili (es. igiene) senza prove, niente recensioni del proprio locale.
 - Contatto per i titolari che vogliono segnalare errori o chiedere rettifiche.
 - Nessun cookie di tracciamento nell'MVP (se aggiungi analytics, usane uno senza cookie, es. Plausible/Umami).
+
+---
+
+## 13. Registro decisioni
+
+| Data | Decisione |
+|---|---|
+| 2026-12-10 | Restrizioni per colonna con `GRANT UPDATE (colonne)`; azioni admin come funzioni `security definer` che scrivono `admin_log` nella stessa transazione (§3). |
+| 2026-12-10 | `service_role` mai in Next.js: pulizia foto con Edge Function + `pg_cron`, cancellazione account con `delete_my_account()` (§3). Primo admin con `scripts/make-admin.ts`. |
+| 2026-12-10 | Trust ricalcolato da zero, penalità permanenti, ordine di valutazione dei livelli, minimo 20 voti per il rapporto upvote (§4). |
+| 2026-12-10 | Decadimento in giorni/365.25, `m` per criterio, `score` sempre calcolato + `is_ranked`, "In prova" senza numero in sezione separata (§5). |
+| 2026-12-10 | Verifiche come storico; foto approvate cancellate subito, rifiutate dopo 30 giorni; EXIF rimossi nel browser (§3, §12). |
+| 2026-12-10 | Notturno = aperto tra 02:00 e 05:00; fasce di prezzo < 6 / 6–9 / > 9 € (§7, §8). |
+| 2026-12-10 | Ordinamenti Più utili (Wilson) e Controverse; Top Recensori come selettore in `/classifica` (§7). |
+| 2026-12-10 | Username di default casuale; recensioni solo su locali `published` (§3). |
+| 2026-12-10 | Oro anche per la fascia ≥ 8.5; nel codice il colore metadati è `text-muted-foreground` perché in shadcn `muted` è uno sfondo (§11). |
+| 2026-12-10 | Roulette: lucchetto per rullo intero, regole di compatibilità, catalogo ordinato per slug; classifica ingredienti con `lift` (§9). |
+| 2026-12-10 | Next.js 16: `src/proxy.ts` al posto di `middleware.ts`; Node ≥ 22.12 (richiesto da Vitest 5). |
