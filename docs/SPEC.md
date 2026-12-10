@@ -520,3 +520,5 @@ La maggior parte delle visite arriverà da telefono, spesso di notte, per strada
 | 2026-12-10 | Oro anche per la fascia ≥ 8.5; nel codice il colore metadati è `text-muted-foreground` perché in shadcn `muted` è uno sfondo (§11). |
 | 2026-12-10 | Roulette: lucchetto per rullo intero, regole di compatibilità, catalogo ordinato per slug; classifica ingredienti con `lift` (§9). |
 | 2026-12-10 | Next.js 16: `src/proxy.ts` al posto di `middleware.ts`; Node ≥ 22.12 (richiesto da Vitest 5). |
+| 2026-12-10 | Tile CARTO Dark Matter con chiave gratuita in `NEXT_PUBLIC_CARTO_BASEMAPS_KEY` (obbligatoria da settembre 2026; senza chiave le tile mostrano "API key required"). |
+| 2026-12-10 | Pagine pubbliche lette con un client anon senza cookie dentro `use cache` (tag `places`, `reviewers`), da invalidare nelle scritture di fase 3–4; "Aperto ora" calcolato a ogni richiesta. |

@@ -300,6 +300,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"place_review_stats": {
+                  Row: {
+                    "formats": (Database["public"]['Enums']["kebab_format"])[] | null,"meat_answers": number | null,"meat_fresh_pct": number | null,"place_id": string,"portion_big": number | null,"portion_right": number | null,"portion_small": number | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "reviews_place_id_fkey"
+      columns: ["place_id"]
+isOneToOne: false
+      referencedRelation: "places"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"top_reviewers": {
                   Row: {
                     "avatar_url": string | null,"helpful_pct": number | null,"id": string,"level": Database["public"]['Enums']["trust_level"] | null,"review_count": number,"trust_points": number,"username": string,"verified_review_count": number

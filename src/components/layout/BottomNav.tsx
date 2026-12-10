@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { Dices, ListOrdered, Map, UserRound, type LucideIcon } from "lucide-react";
 import { copy } from "@/lib/copy";
@@ -14,10 +15,24 @@ const icons: Record<NavItem["href"], LucideIcon> = {
   "/account": UserRound,
 };
 
-/** Barra di navigazione in basso, solo mobile (SPEC §11). */
+/**
+ * Barra di navigazione in basso, solo mobile (SPEC §11).
+ * Sulle rotte dinamiche il pathname si conosce solo a runtime: finché non arriva
+ * si mostra la stessa barra senza voce attiva (nessuno spostamento di layout).
+ */
 export function BottomNav() {
-  const pathname = usePathname();
+  return (
+    <Suspense fallback={<BottomNavBar pathname={null} />}>
+      <ActiveBottomNav />
+    </Suspense>
+  );
+}
 
+function ActiveBottomNav() {
+  return <BottomNavBar pathname={usePathname()} />;
+}
+
+function BottomNavBar({ pathname }: { pathname: string | null }) {
   return (
     <nav
       aria-label={copy.nav.label}
@@ -27,7 +42,7 @@ export function BottomNav() {
       <ul className="grid grid-cols-4">
         {mainNav.map((item) => {
           const Icon = icons[item.href];
-          const active = isActivePath(pathname, item.href);
+          const active = pathname !== null && isActivePath(pathname, item.href);
           return (
             <li key={item.href}>
               <Link
