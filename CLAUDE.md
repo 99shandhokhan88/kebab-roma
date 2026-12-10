@@ -23,8 +23,8 @@ Se una richiesta contraddice la SPEC, fermati e chiedi.
 - Le scritture passano da Server Actions con validazione Zod e controllo dell'utente lato server.
 - Mai fidarsi del client per ruoli, punteggi o pesi: li calcola il database (trigger/funzioni) o il server.
 - Ogni tabella ha RLS attiva. Nessuna tabella senza policy.
-- La chiave `service_role` si usa solo negli script in `scripts/` e nelle Supabase Edge Functions (`supabase/functions/`),
-  **mai** nel codice Next.js (`src/`). Le azioni admin passano da funzioni SQL `security definer` chiamate con la sessione dell'utente.
+- La chiave `service_role` si usa solo negli script in `scripts/`, nelle Supabase Edge Functions (`supabase/functions/`)
+  e nei test di integrazione `tests/db/` (solo per creare/cancellare utenti di test), **mai** nel codice Next.js (`src/`). Le azioni admin passano da funzioni SQL `security definer` chiamate con la sessione dell'utente.
 - La mappa si importa con `dynamic(..., { ssr: false })`.
 - Formula del ranking e calcolo del trust stanno in `src/lib/scoring.ts` come funzioni pure, con test Vitest,
   e la stessa logica è replicata nella funzione SQL (vedi SPEC §5). Se cambi una, cambia l'altra.
