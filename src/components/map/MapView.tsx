@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import "react-leaflet-cluster/dist/assets/MarkerCluster.css";
 import L from "leaflet";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import MarkerClusterGroup from "react-leaflet-cluster";
 import { X } from "lucide-react";
@@ -40,6 +40,8 @@ function clusterIcon(cluster: L.MarkerCluster) {
 function FitBounds({ places, single }: { places: MapPlace[]; single: boolean }) {
   const map = useMap();
   useEffect(() => {
+    // la mappa può essere stata creata in una pagina nascosta (Activity): ricalcola le dimensioni
+    map.invalidateSize();
     if (places.length === 0) return;
     if (single || places.length === 1) {
       map.setView([places[0]!.lat, places[0]!.lng], 16);
@@ -61,6 +63,13 @@ export default function MapView({ places, className, single = false }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = places.find((p) => p.id === selectedId) ?? null;
 
+  // Next 16 (cacheComponents) tiene le pagine visitate in <Activity>: quando la pagina si nasconde
+  // React esegue i cleanup e react-leaflet chiama map.remove(), ma quando torna visibile riusa la
+  // stessa istanza ormai distrutta (crash "reading 'appendChild'"). Con una key nuova a ogni
+  // nascondimento il MapContainer si ricrea da zero. Copre anche il doppio mount di StrictMode.
+  const [generation, setGeneration] = useState(0);
+  useLayoutEffect(() => () => setGeneration((g) => g + 1), []);
+
   const markers = useMemo(
     () =>
       places.map((p) => (
@@ -80,6 +89,7 @@ export default function MapView({ places, className, single = false }: Props) {
   return (
     <div className={cn("relative isolate overflow-hidden rounded-xl border", className)} aria-label={copy.map.label} role="region">
       <MapContainer
+        key={generation}
         center={ROME_CENTER}
         zoom={12}
         scrollWheelZoom={!single}
