@@ -25,6 +25,7 @@
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^2.0.0",
     "lucide-react": "^1.89.0",
+    "motion": "^15.0.2",
     "next": "16.5.1",
     "opening_hours": "^3.16.0",
     "radix-ui": "^1.8.4",

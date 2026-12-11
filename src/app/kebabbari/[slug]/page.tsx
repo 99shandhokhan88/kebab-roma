@@ -8,13 +8,16 @@ import { CriteriaBars } from "@/components/place/CriteriaBars";
 import { DirectionsLinks } from "@/components/place/DirectionsLinks";
 import { OpenStatus } from "@/components/place/OpenStatus";
 import { ScoreBadge } from "@/components/place/ScoreBadge";
+import { ReportButton } from "@/components/review/ReportButton";
 import { ReviewCard } from "@/components/review/ReviewCard";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { copy } from "@/lib/copy";
 import { formatPrice } from "@/lib/format";
 import { isLateNight, nextChange, openState, weeklySchedule } from "@/lib/opening-hours";
 import { getPlaceBySlug, getPlaceReviews, sortReviews, type PlaceDetail, type ReviewSort } from "@/lib/places";
+import { getMyVotes } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
 
 const SORTS: ReviewSort[] = ["utili", "controverse", "recenti", "verificate"];
@@ -108,12 +111,49 @@ function Details({ place }: { place: PlaceDetail }) {
   );
 }
 
-async function Reviews({ placeId, slug, sort }: { placeId: string; slug: string; sort: ReviewSort }) {
-  const reviews = sortReviews(await getPlaceReviews(placeId), sort);
+function loginHref(slug: string) {
+  return `/auth/login?next=${encodeURIComponent(`/kebabbari/${slug}`)}`;
+}
+
+/** Scrivi / modifica la propria recensione (solo locali pubblicati, SPEC §3). */
+function WriteReviewCta({ slug, user, hasOwn, closed }: { slug: string; user: CurrentUser | null; hasOwn: boolean; closed: boolean }) {
+  if (closed) return <p className="text-sm text-muted-foreground">{copy.reviewList.closedNoReviews}</p>;
+  const href = user ? `/kebabbari/${slug}/recensisci` : `/auth/login?next=${encodeURIComponent(`/kebabbari/${slug}/recensisci`)}`;
+  return (
+    <Link
+      href={href}
+      data-testid="write-review"
+      className="inline-flex min-h-11 w-fit items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/85"
+    >
+      {!user ? copy.reviewList.signInToWrite : hasOwn ? copy.reviewList.editYours : copy.reviewList.write}
+    </Link>
+  );
+}
+
+async function Reviews({
+  placeId,
+  slug,
+  sort,
+  user,
+  closed,
+}: {
+  placeId: string;
+  slug: string;
+  sort: ReviewSort;
+  user: CurrentUser | null;
+  closed: boolean;
+}) {
+  const all = await getPlaceReviews(placeId);
+  const reviews = sortReviews(all, sort);
+  const myVotes = user ? await getMyVotes(reviews.map((r) => r.id), user.id) : new Map();
+  const hasOwn = user ? all.some((r) => r.author_id === user.id) : false;
   return (
     <section className="flex flex-col gap-4" id="recensioni">
       <div className="flex flex-col gap-3">
-        <h2 className="text-xl">{copy.reviewList.title}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl">{copy.reviewList.title}</h2>
+          <WriteReviewCta slug={slug} user={user} hasOwn={hasOwn} closed={closed} />
+        </div>
         <nav aria-label={copy.reviewList.sortLabel} className="-mx-4 flex gap-2 overflow-x-auto px-4">
           {SORTS.map((s) => (
             <Link
@@ -136,7 +176,17 @@ async function Reviews({ placeId, slug, sort }: { placeId: string; slug: string;
       ) : (
         <div className="flex flex-col gap-3">
           {reviews.map((r) => (
-            <ReviewCard key={r.id} review={r} />
+            <ReviewCard
+              key={r.id}
+              review={r}
+              viewer={{
+                signedIn: user !== null,
+                isOwn: user?.id === r.author_id,
+                myVote: myVotes.get(r.id) ?? 0,
+                loginHref: loginHref(slug),
+                editHref: `/kebabbari/${slug}/recensisci`,
+              }}
+            />
           ))}
         </div>
       )}
@@ -154,6 +204,7 @@ async function PlaceContent({ params, searchParams }: PageProps<"/kebabbari/[slu
 
   await io(); // stato aperto/chiuso calcolato all'ora della richiesta
   const now = new Date();
+  const user = await getCurrentUser();
   const state = openState(place.opening_hours, now);
   const closedForever = place.status === "closed";
 
@@ -163,6 +214,9 @@ async function PlaceContent({ params, searchParams }: PageProps<"/kebabbari/[slu
         <p className="text-sm text-muted-foreground">{place.neighborhood}</p>
         <h1 className="text-2xl md:text-4xl">{place.name}</h1>
         <p className="text-muted-foreground">{place.address}</p>
+        <div className="-ml-3">
+          <ReportButton target="place" id={place.id} signedIn={user !== null} loginHref={loginHref(place.slug)} />
+        </div>
         {closedForever ? (
           <p className="w-fit rounded-full border border-danger/50 px-3 py-1 text-sm font-medium text-danger">
             {copy.place.permanentlyClosed}
@@ -239,7 +293,7 @@ async function PlaceContent({ params, searchParams }: PageProps<"/kebabbari/[slu
         </div>
       )}
 
-      <Reviews placeId={place.id} slug={place.slug} sort={sort} />
+      <Reviews placeId={place.id} slug={place.slug} sort={sort} user={user} closed={closedForever} />
     </div>
   );
 }

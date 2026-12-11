@@ -392,6 +392,9 @@ isOneToOne: false
 "rome_day_start":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
+"save_review":
+{ Args: { "p_body": string,"p_format": Database["public"]['Enums']["kebab_format"],"p_ingredients": (number)[],"p_meat_cut_fresh"?: boolean,"p_place": string,"p_portion"?: Database["public"]['Enums']["portion_size"],"p_price_paid"?: number,"p_rating_bread": number,"p_rating_meat": number,"p_rating_sauce": number,"p_rating_value": number,"p_visited_on": string }; Returns: string
+                           },
 "trust_level_of":
 { Args: { "p_user": string }; Returns: Database["public"]['Enums']["trust_level"]
                            },

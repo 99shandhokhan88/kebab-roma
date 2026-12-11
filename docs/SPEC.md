@@ -522,3 +522,4 @@ La maggior parte delle visite arriverà da telefono, spesso di notte, per strada
 | 2026-12-10 | Next.js 16: `src/proxy.ts` al posto di `middleware.ts`; Node ≥ 22.12 (richiesto da Vitest 5). |
 | 2026-12-10 | Tile CARTO Dark Matter con chiave gratuita in `NEXT_PUBLIC_CARTO_BASEMAPS_KEY` (obbligatoria da settembre 2026; senza chiave le tile mostrano "API key required"). |
 | 2026-12-10 | Pagine pubbliche lette con un client anon senza cookie dentro `use cache` (tag `places`, `reviewers`), da invalidare nelle scritture di fase 3–4; "Aperto ora" calcolato a ogni richiesta. |
+| 2026-12-11 | Fase 3: recensione + ingredienti salvati con la funzione `save_review` (security invoker, una transazione). Foto della recensione e "Voglio farla verificare" nel form passano alla fase 4 (stesso upload delle verifiche). |

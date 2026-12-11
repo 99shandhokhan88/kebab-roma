@@ -56,7 +56,9 @@ async function Reviewers() {
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate font-medium">{r.username}</span>
+                <Link href={`/utenti/${r.username}`} className="truncate font-medium underline-offset-4 hover:underline">
+                  {r.username}
+                </Link>
                 <TrustBadge level={r.level} />
               </div>
               <p className="text-xs text-muted-foreground">

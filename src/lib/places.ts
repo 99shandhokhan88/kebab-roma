@@ -147,6 +147,8 @@ export type PublicReview = {
   wilson_score: number;
   controversy: number;
   created_at: string;
+  updated_at: string;
+  author_id: string;
   author: { username: string; level: TrustLevel } | null;
 };
 
@@ -160,15 +162,16 @@ export async function getPlaceReviews(placeId: string): Promise<PublicReview[]> 
   const { data, error } = await supabase
     .from("reviews")
     .select(
-      "id, rating_meat, rating_bread, rating_sauce, rating_value, overall, body, format, price_paid, portion, meat_cut_fresh, visited_on, verification, upvotes, downvotes, wilson_score, controversy, created_at, author:profiles!reviews_user_id_fkey(username, is_inspector, trust_points, created_at, review_count, verified_review_count, upvotes_received, downvotes_received)",
+      "id, user_id, rating_meat, rating_bread, rating_sauce, rating_value, overall, body, format, price_paid, portion, meat_cut_fresh, visited_on, verification, upvotes, downvotes, wilson_score, controversy, created_at, updated_at, author:profiles!reviews_user_id_fkey(username, is_inspector, trust_points, created_at, review_count, verified_review_count, upvotes_received, downvotes_received)",
     )
     .eq("place_id", placeId)
     .limit(500);
   if (error) throw error;
 
   const now = new Date();
-  return data.map(({ author, verification, ...r }) => ({
+  return data.map(({ author, verification, user_id, ...r }) => ({
     ...r,
+    author_id: user_id,
     overall: Number(r.overall),
     price_paid: num(r.price_paid),
     wilson_score: r.wilson_score ?? 0,
